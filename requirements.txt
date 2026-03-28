@@ -1,0 +1,14 @@
+fastapi
+uvicorn
+python-multipart
+chromadb
+sentence-transformers
+google-genai
+PyPDF2
+langchain-text-splitters
+neo4j
+python-dotenv
+python-docx
+requests
+beautifulsoup4
+pydantic
