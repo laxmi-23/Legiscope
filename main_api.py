@@ -21,10 +21,15 @@ import requests
 from bs4 import BeautifulSoup
 import tempfile
 import re
-import traceback
+import logging
 import ipaddress
 import socket
 from urllib.parse import urlsplit
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Logging
+# ─────────────────────────────────────────────────────────────────────────────
+logger = logging.getLogger(__name__)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Environment
@@ -131,7 +136,8 @@ def fetch_public_webpage(url: str) -> str:
     except HTTPException:
         raise
     except requests.RequestException as exc:
-        raise HTTPException(status_code=400, detail=f"Could not retrieve webpage: {exc}") from exc
+        logger.exception("Public webpage request failed")
+        raise HTTPException(status_code=400, detail="Could not retrieve the webpage. Check the URL and try again.") from exc
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -178,9 +184,9 @@ try:
         connection_timeout=15,
     )
     driver.verify_connectivity()
-    print(f"✅ Neo4j connected: {neo4j_uri}")
-except Exception as _e:
-    print(f"⚠️  Neo4j failed: {_e}")
+    logger.info("Neo4j connection established")
+except Exception:
+    logger.exception("Neo4j connection failed; knowledge-graph features are unavailable")
     driver = None
 
 text_splitter = RecursiveCharacterTextSplitter(chunk_size=1500, chunk_overlap=200)
@@ -417,8 +423,9 @@ def extract_text_from_file(file_path: str, file_type: str = None) -> str:
             text = soup.get_text(separator='\n')
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error extracting text: {e}")
+    except Exception:
+        logger.exception("Text extraction failed")
+        raise HTTPException(status_code=500, detail="Unable to extract text from the supplied document.")
 
     cleaned = clean_text(text)
 
@@ -647,8 +654,9 @@ async def health_check():
             "status":  "healthy",
             "message": f"Documents: {count} | Neo4j: {neo4j_status} | Model: {GEMINI_MODEL}",
         }
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Service unhealthy: {e}")
+    except Exception:
+        logger.exception("Health check failed")
+        raise HTTPException(status_code=503, detail="One or more backend services are unavailable.")
 
 
 @app.get("/languages")
@@ -667,8 +675,9 @@ async def detect_text_language(text: str = Form(...)):
             "script":            script,
             "confidence":        "high" if script != 'Unknown' else "low",
         }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Language detection failed: {e}")
+    except Exception:
+        logger.exception("Language detection failed")
+        raise HTTPException(status_code=500, detail="Language detection could not be completed.")
 
 
 @app.get("/stats", response_model=DatabaseStatsResponse)
@@ -679,8 +688,9 @@ async def get_database_stats():
         cases      = sum(1 for m in metadatas if m.get('type') == 'case')
         laws       = sum(1 for m in metadatas if m.get('type') == 'law')
         return {"total_documents": total_docs, "total_cases": cases, "total_laws": laws}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to get stats: {e}")
+    except Exception:
+        logger.exception("Database statistics request failed")
+        raise HTTPException(status_code=500, detail="Database statistics are temporarily unavailable.")
 
 
 @app.post("/ingest/file")
@@ -704,8 +714,9 @@ async def ingest_file(file: UploadFile = File(...), is_law: bool = Form(False)):
         }
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Ingestion failed: {e}")
+    except Exception:
+        logger.exception("File ingestion failed")
+        raise HTTPException(status_code=500, detail="The file could not be added to the legal knowledge base.")
 
 
 @app.post("/ingest/web")
@@ -753,8 +764,9 @@ async def ingest_web_content(request: IngestWebRequest):
         }
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Web ingestion failed: {e}")
+    except Exception:
+        logger.exception("Webpage ingestion failed")
+        raise HTTPException(status_code=500, detail="The webpage could not be added to the legal knowledge base.")
     finally:
         try:
             os.unlink(tmp.name)
@@ -818,8 +830,9 @@ async def query_legal_assistant(request: QueryRequest):
         }
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Query failed: {e}")
+    except Exception:
+        logger.exception("Legal query failed")
+        raise HTTPException(status_code=500, detail="The legal query could not be completed. Please try again.")
 
 
 @app.post("/search")
@@ -918,11 +931,12 @@ async def search_legal(
                             "tags":       ["Error"],
                             "similarity": None,
                         })
-                    except Exception as e:
+                    except Exception:
+                        logger.exception("Document summarization failed")
                         results.append({
                             "source":     filename,
                             "title":      f"Error: {filename}",
-                            "snippet":    f"Could not process file: {e}",
+                            "snippet":    "Could not process this document. Please check its format and try again.",
                             "tags":       ["Error"],
                             "similarity": None,
                         })
@@ -941,9 +955,9 @@ async def search_legal(
                         ingested_text.append(f"=== {filename} ===\n{doc_text[:3000]}")
                     except HTTPException as he:
                         # Log but continue with other files
-                        print(f"Ingest failed for {filename}: {he.detail}")
-                    except Exception as e:
-                        print(f"Ingest failed for {filename}: {e}")
+                        logger.warning("Attached document was rejected during ingestion: %s", he.detail)
+                    except Exception:
+                        logger.exception("Attached document ingestion failed")
 
                 if not ingested_ids:
                     # All files failed to ingest — return error
@@ -1021,8 +1035,8 @@ async def search_legal(
                             metadatas=[meta] * len(chunks),
                             ids=[str(uuid.uuid4()) for _ in chunks],
                         )
-                except Exception as e:
-                    print(f"URL ingest failed ({url}): {e}")
+                except Exception:
+                    logger.exception("URL ingestion failed")
 
         # ══════════════════════════════════════════════════════════════════
         # PATH C — No attachments: standard RAG over full knowledge base
@@ -1102,9 +1116,9 @@ async def search_legal(
 
     except HTTPException:
         raise
-    except Exception as e:
-        tb = traceback.format_exc()
-        raise HTTPException(status_code=500, detail=f"Search failed: {e} | TRACEBACK: {tb}")
+    except Exception:
+        logger.exception("Search request failed")
+        raise HTTPException(status_code=500, detail="The search could not be completed. Please try again.")
 
 
 if __name__ == "__main__":
