@@ -1,7 +1,10 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 
-// ── FastAPI base URL — change this to your server ──────────────────────────
-const API_BASE = "https://rishu16gamer-lexai-backend.hf.space";
+// Set VITE_API_BASE_URL in the environment for hosted deployments.
+// Local development uses the FastAPI server started on port 7860.
+const API_BASE = (
+  import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:7860"
+).replace(/\/+$/, "");
 
 // ── Language data ──────────────────────────────────────────────────────────
 const LANGUAGES = [
