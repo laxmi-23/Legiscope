@@ -22,6 +22,9 @@ from bs4 import BeautifulSoup
 import tempfile
 import re
 import traceback
+import ipaddress
+import socket
+from urllib.parse import urlsplit
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Environment
@@ -37,6 +40,99 @@ if not GOOGLE_API_KEY:
 
 os.environ['GOOGLE_API_KEY']       = GOOGLE_API_KEY
 os.environ['GOOGLE_CLOUD_PROJECT'] = ''   # prevent ADC lookup
+
+# ─────────────────────────────────────────────────────────────────────────────
+# External URL safety
+# ─────────────────────────────────────────────────────────────────────────────
+try:
+    MAX_WEBPAGE_SIZE_MB = int(os.getenv("MAX_WEBPAGE_SIZE_MB", "2"))
+except ValueError as exc:
+    raise RuntimeError("MAX_WEBPAGE_SIZE_MB must be a positive integer.") from exc
+
+if MAX_WEBPAGE_SIZE_MB < 1:
+    raise RuntimeError("MAX_WEBPAGE_SIZE_MB must be a positive integer.")
+
+MAX_WEBPAGE_BYTES = MAX_WEBPAGE_SIZE_MB * 1024 * 1024
+
+
+def validate_public_http_url(url: str) -> str:
+    """Allow only public HTTP(S) URLs; reject local/private network targets."""
+    try:
+        parsed = urlsplit(url.strip())
+        if parsed.scheme.lower() not in {"http", "https"}:
+            raise ValueError("Only HTTP and HTTPS URLs are supported.")
+        if not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError("The URL must contain a valid public hostname.")
+        if parsed.port not in (None, 80, 443):
+            raise ValueError("Only standard HTTP and HTTPS ports are allowed.")
+
+        hostname = parsed.hostname.rstrip(".").lower()
+        if hostname in {"localhost", "localhost.localdomain"} or hostname.endswith(".localhost"):
+            raise ValueError("Local network URLs are not allowed.")
+
+        try:
+            addresses = [ipaddress.ip_address(hostname)]
+        except ValueError:
+            addresses = [
+                ipaddress.ip_address(item[4][0].split("%")[0])
+                for item in socket.getaddrinfo(hostname, parsed.port or (443 if parsed.scheme == "https" else 80))
+            ]
+
+        if not addresses or any(not address.is_global for address in addresses):
+            raise ValueError("URLs resolving to private or non-public IP addresses are not allowed.")
+        return parsed.geturl()
+    except HTTPException:
+        raise
+    except (ValueError, OSError, socket.gaierror) as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid or unsafe URL: {exc}") from exc
+
+
+def fetch_public_webpage(url: str) -> str:
+    """Fetch a bounded public webpage without following unvalidated redirects."""
+    safe_url = validate_public_http_url(url)
+    try:
+        with requests.get(
+            safe_url,
+            timeout=(5, 15),
+            allow_redirects=False,
+            stream=True,
+            headers={"User-Agent": "Legiscope/1.0 (public webpage text extraction)"},
+        ) as response:
+            if 300 <= response.status_code < 400:
+                raise HTTPException(status_code=400, detail="Redirects are not followed for security reasons.")
+            response.raise_for_status()
+            content_type = response.headers.get("Content-Type", "").lower()
+            if content_type and not any(
+                kind in content_type
+                for kind in ("text/html", "application/xhtml+xml", "text/plain")
+            ):
+                raise HTTPException(status_code=415, detail="The URL must return an HTML or plain-text page.")
+
+            declared_size = response.headers.get("Content-Length")
+            if declared_size:
+                try:
+                    if int(declared_size) > MAX_WEBPAGE_BYTES:
+                        raise HTTPException(status_code=413, detail="The webpage exceeds the configured download limit.")
+                except ValueError:
+                    pass
+
+            chunks = []
+            total = 0
+            for chunk in response.iter_content(chunk_size=64 * 1024):
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > MAX_WEBPAGE_BYTES:
+                    raise HTTPException(status_code=413, detail="The webpage exceeds the configured download limit.")
+                chunks.append(chunk)
+
+            encoding = response.encoding or "utf-8"
+            return b"".join(chunks).decode(encoding, errors="replace")
+    except HTTPException:
+        raise
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=400, detail=f"Could not retrieve webpage: {exc}") from exc
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Gemini client  (google.genai — new SDK)
@@ -313,9 +409,8 @@ def extract_text_from_file(file_path: str, file_type: str = None) -> str:
         elif ext == '.web':
             with open(file_path, 'r', encoding='utf-8') as f:
                 url = f.read().strip()
-            resp = requests.get(url, timeout=15)
-            resp.encoding = 'utf-8'
-            soup = BeautifulSoup(resp.text, 'html.parser')
+            page_html = fetch_public_webpage(url)
+            soup = BeautifulSoup(page_html, 'html.parser')
             # Remove script/style tags
             for tag in soup(['script', 'style', 'nav', 'footer', 'header']):
                 tag.decompose()
@@ -616,8 +711,8 @@ async def ingest_file(file: UploadFile = File(...), is_law: bool = Form(False)):
 @app.post("/ingest/web")
 async def ingest_web_content(request: IngestWebRequest):
     """Ingest content from a public web URL."""
-    url         = request.url.strip()
-    source_name = url.rstrip('/').split('/')[-1] or 'web_content'
+    url         = validate_public_http_url(request.url)
+    source_name = urlsplit(url).path.rstrip('/').split('/')[-1] or 'web_content'
 
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix='.web', mode='w', encoding='utf-8')
     try:
@@ -903,9 +998,8 @@ async def search_legal(
                 if not (url and url.strip()):
                     continue
                 try:
-                    resp = requests.get(url.strip(), timeout=15)
-                    resp.encoding = 'utf-8'
-                    soup = BeautifulSoup(resp.text, 'html.parser')
+                    page_html = fetch_public_webpage(url.strip())
+                    soup = BeautifulSoup(page_html, 'html.parser')
                     for tag in soup(['script', 'style', 'nav', 'footer']):
                         tag.decompose()
                     text = clean_text(soup.get_text(separator='\n'))

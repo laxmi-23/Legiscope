@@ -70,6 +70,8 @@ NEO4J_USERNAME=neo4j
 NEO4J_PASSWORD=your_neo4j_password
 ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
 VITE_API_BASE_URL=http://127.0.0.1:7860
+MAX_UPLOAD_SIZE_MB=10
+MAX_WEBPAGE_SIZE_MB=2
 ```
 
 Do not commit .env, API keys, database passwords, or other secrets. For hosted deployments, configure these values using the platform's secret/environment-variable settings.
@@ -131,7 +133,7 @@ Make sure the deployment platform has enough memory and persistent storage for t
 - **Backend:** the included Dockerfile can be used with a Docker-capable hosting provider. Set required secrets in the provider dashboard.
 - **CORS:** set `ALLOWED_ORIGINS` to the exact frontend origins before deploying publicly; the default permits local Vite development only.
 - **Persistence:** configure durable storage for ChromaDB if indexed documents must survive restarts.
-- **Security:** validate uploaded files, enforce size limits, protect costly endpoints with appropriate rate limiting/authentication, and avoid exposing stack traces or secrets in API responses.
+- **Security:** uploaded files are limited by `MAX_UPLOAD_SIZE_MB` (10 MB by default). External webpage downloads are limited by `MAX_WEBPAGE_SIZE_MB` (2 MB by default); only HTTP(S) URLs resolving to public IP addresses are accepted, and redirects are rejected. Add authentication and rate limiting before exposing costly endpoints publicly. Deploy behind network-level egress controls as an additional SSRF safeguard.
 
 ## Contributing
 
