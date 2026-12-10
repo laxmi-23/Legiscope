@@ -89,6 +89,28 @@ except Exception as _e:
 
 text_splitter = RecursiveCharacterTextSplitter(chunk_size=1500, chunk_overlap=200)
 
+# Reject oversized uploads before reading the complete file into memory.
+try:
+    MAX_UPLOAD_SIZE_MB = int(os.getenv("MAX_UPLOAD_SIZE_MB", "10"))
+except ValueError as exc:
+    raise RuntimeError("MAX_UPLOAD_SIZE_MB must be a positive integer.") from exc
+
+if MAX_UPLOAD_SIZE_MB < 1:
+    raise RuntimeError("MAX_UPLOAD_SIZE_MB must be a positive integer.")
+
+MAX_UPLOAD_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024
+
+
+async def read_upload_limited(upload: UploadFile) -> bytes:
+    """Read an uploaded file while enforcing the configured size limit."""
+    content = await upload.read(MAX_UPLOAD_BYTES + 1)
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File exceeds the {MAX_UPLOAD_SIZE_MB} MB upload limit.",
+        )
+    return content
+
 # ─────────────────────────────────────────────────────────────────────────────
 # FastAPI
 # ─────────────────────────────────────────────────────────────────────────────
@@ -575,7 +597,7 @@ async def ingest_file(file: UploadFile = File(...), is_law: bool = Form(False)):
         raise HTTPException(status_code=400,
                             detail=f"Unsupported file type. Allowed: {', '.join(allowed)}")
     try:
-        raw_bytes = await file.read()
+        raw_bytes = await read_upload_limited(file)
         text, detected_lang, chunk_ids = ingest_file_to_chroma(
             raw_bytes, file.filename, is_law=is_law, suffix=file_ext)
         return {
@@ -751,7 +773,7 @@ async def search_legal(
             # Read all file bytes first (async, before we go sync)
             file_contents = []
             for f, ext in valid_files:
-                raw = await f.read()
+                raw = await read_upload_limited(f)
                 file_contents.append((f.filename, ext, raw))
 
             # ── Summarize intent: answer directly from document text ──────
