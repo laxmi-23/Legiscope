@@ -68,6 +68,8 @@ GOOGLE_API_KEY=your_google_gemini_api_key
 NEO4J_URI=bolt://localhost:7687
 NEO4J_USERNAME=neo4j
 NEO4J_PASSWORD=your_neo4j_password
+ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+VITE_API_BASE_URL=http://127.0.0.1:7860
 ```
 
 Do not commit .env, API keys, database passwords, or other secrets. For hosted deployments, configure these values using the platform's secret/environment-variable settings.
@@ -104,7 +106,7 @@ npm run dev
 
 Vite prints the local development URL (typically http://localhost:5173).
 
-**Frontend/backend connection:** the frontend currently contains a configured backend URL in LexAI.jsx. Before local development or a new deployment, verify that it points to the backend instance you intend to use. Do not put private API keys in frontend code; browser-delivered variables are public.
+**Frontend/backend connection:** set `VITE_API_BASE_URL` to the deployed backend URL in the frontend hosting environment. For local development, the frontend defaults to `http://127.0.0.1:7860`. Set `ALLOWED_ORIGINS` on the backend to a comma-separated list of exact frontend origins (for example, your Netlify domain). Do not put private API keys in frontend code; browser-delivered variables are public.
 
 ## 4. Build and check the frontend
 
@@ -127,7 +129,7 @@ Make sure the deployment platform has enough memory and persistent storage for t
 
 - **Frontend:** netlify.toml contains the Netlify build configuration. Set the frontend's backend URL to the deployed API endpoint.
 - **Backend:** the included Dockerfile can be used with a Docker-capable hosting provider. Set required secrets in the provider dashboard.
-- **CORS:** restrict allowed origins to actual frontend domains before deploying publicly.
+- **CORS:** set `ALLOWED_ORIGINS` to the exact frontend origins before deploying publicly; the default permits local Vite development only.
 - **Persistence:** configure durable storage for ChromaDB if indexed documents must survive restarts.
 - **Security:** validate uploaded files, enforce size limits, protect costly endpoints with appropriate rate limiting/authentication, and avoid exposing stack traces or secrets in API responses.
 
