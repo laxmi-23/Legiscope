@@ -97,10 +97,20 @@ app = FastAPI(
     description="Multilingual Legal Case Assistant with RAG + Knowledge Graph",
     version="2.1.0",
 )
+# Configure comma-separated frontend origins for local development and deployment.
+# Avoid wildcard origins when credentials are enabled.
+_allowed_origins = [
+    origin.strip()
+    for origin in os.getenv(
+        "ALLOWED_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173",
+    ).split(",")
+    if origin.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=_allowed_origins,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -440,8 +450,6 @@ This is NOT legal advice — user must consult a qualified lawyer.
 === User Query (English) ===
 {english_query}
 """
-
-app = FastAPI()
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Core ingest helper (returns extracted text for immediate use)
