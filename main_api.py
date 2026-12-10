@@ -136,7 +136,8 @@ def fetch_public_webpage(url: str) -> str:
     except HTTPException:
         raise
     except requests.RequestException as exc:
-        raise HTTPException(status_code=400, detail=f"Could not retrieve webpage: {exc}") from exc
+        logger.exception("Public webpage request failed")
+        raise HTTPException(status_code=400, detail="Could not retrieve the webpage. Check the URL and try again.") from exc
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -183,7 +184,7 @@ try:
         connection_timeout=15,
     )
     driver.verify_connectivity()
-    print(f"✅ Neo4j connected: {neo4j_uri}")
+    logger.info("Neo4j connection established")
 except Exception:
     logger.exception("Neo4j connection failed; knowledge-graph features are unavailable")
     driver = None
@@ -954,7 +955,7 @@ async def search_legal(
                         ingested_text.append(f"=== {filename} ===\n{doc_text[:3000]}")
                     except HTTPException as he:
                         # Log but continue with other files
-                        print(f"Ingest failed for {filename}: {he.detail}")
+                        logger.warning("Attached document was rejected during ingestion: %s", he.detail)
                     except Exception:
                         logger.exception("Attached document ingestion failed")
 
