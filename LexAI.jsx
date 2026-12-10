@@ -6,6 +6,33 @@ const API_BASE = (
   import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:7860"
 ).replace(/\/+$/, "");
 
+// Read the response body once and normalize API errors for the chat UI.
+async function readApiResponse(response) {
+  const body = await response.text();
+  let payload = null;
+
+  if (body) {
+    try {
+      payload = JSON.parse(body);
+    } catch {
+      // Keep malformed or non-JSON server responses out of the user-facing message.
+    }
+  }
+
+  if (!response.ok) {
+    const detail = payload && typeof payload.detail === "string"
+      ? payload.detail
+      : `Request failed (HTTP ${response.status}).`;
+    throw new Error(detail);
+  }
+
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("The server returned an invalid response. Please try again.");
+  }
+
+  return payload;
+}
+
 // ── Language data ──────────────────────────────────────────────────────────
 const LANGUAGES = [
   {
@@ -736,16 +763,16 @@ export default function LexAI() {
         body: formData,
       });
 
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ detail: res.statusText }));
-        throw new Error(err.detail || "Server error");
-      }
-
-      const data = await res.json();
+      const data = await readApiResponse(res);
       const resultData = data.results || data;
       setChatMessages(prev => prev.map(m => m.id === msgId ? { ...m, results: resultData, loading: false } : m));
     } catch (err) {
-      setChatMessages(prev => prev.map(m => m.id === msgId ? { ...m, results: { error: err.message }, loading: false } : m));
+      const message = err instanceof TypeError
+        ? `Could not connect to the Legiscope API at ${API_BASE}. Check that the backend is running and the URL is correct.`
+        : err instanceof Error
+          ? err.message
+          : "An unexpected error occurred. Please try again.";
+      setChatMessages(prev => prev.map(m => m.id === msgId ? { ...m, results: { error: message }, loading: false } : m));
     }
 
     // Also keep legacy single-result state for backward compat
