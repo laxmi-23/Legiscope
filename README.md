@@ -48,7 +48,7 @@ Legiscope/
 
 ## Prerequisites
 
-- Python 3.10 or newer recommended.
+- Python 3.11 or newer recommended (the Docker image uses Python 3.11).
 - Node.js 20 or newer and npm.
 - A Google AI Studio API key for Gemini-powered responses.
 - A Neo4j database only if you want knowledge-graph functionality.
